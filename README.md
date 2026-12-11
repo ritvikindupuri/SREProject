@@ -10,7 +10,7 @@ CoreOps Platform is an enterprise-grade cloud-native infrastructure system desig
 
 Unlike standard demo projects that rely on mock data or toy containers, CoreOps runs real microservices executing live database and financial transactions under continuous synthetic traffic load. When downstream failures occur, Prometheus calculates real multi-window error budget burn rates; when kernel-level container compromises are detected via eBPF/Falco (such as unauthorized shell execution or service account token theft), a custom autonomous operator isolates the compromised container via dynamic Kubernetes NetworkPolicies and generates cryptographic forensic snapshots in under 1.2 seconds.
 
-For full in-depth architecture specifications, mathematical models, and threat mappings, see the complete [Technical Documentation](docs/TECHNICAL_DOCUMENTATION.md).
+For full in-depth architecture specifications, mathematical models, and threat mappings, see the complete [Technical Documentation](docs/CoreOps_Technical_Documentation.pdf).
 
 ---
 
@@ -405,4 +405,4 @@ To run the full end-to-end demonstration sequence automatically:
 
 For the comprehensive engineering design document formatted in technical publication style:
 
-[Read the Full Technical Documentation](docs/TECHNICAL_DOCUMENTATION.md)
+[Read the Full Technical Documentation](docs/CoreOps_Technical_Documentation.pdf)
