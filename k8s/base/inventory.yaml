@@ -26,7 +26,7 @@ spec:
         runAsGroup: 10001
       containers:
         - name: inventory-service
-          image: sentinel-mesh/inventory:latest
+          image: coreops/inventory:latest
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 8003

@@ -21,7 +21,7 @@ spec:
       serviceAccountName: sentinel-operator-sa
       containers:
         - name: sentinel-operator
-          image: sentinel-mesh/operator:latest
+          image: coreops/operator:latest
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 8088
@@ -33,6 +33,14 @@ spec:
               value: "http://payment-service:8002"
             - name: INVENTORY_URL
               value: "http://inventory-service:8003"
+            - name: GATEWAY_URL
+              value: "http://api-gateway:8000"
+            - name: WORKLOAD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            - name: FORENSIC_DIR
+              value: "/app/forensic_audit_logs"
           resources:
             requests:
               cpu: 100m
@@ -51,6 +59,20 @@ apiVersion: v1
 kind: Service
 metadata:
   name: sentinel-operator
+  labels:
+    app: sentinel-operator
+spec:
+  ports:
+    - port: 8088
+      targetPort: 8088
+      name: http
+  selector:
+    app: sentinel-operator
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: coreops-operator
   labels:
     app: sentinel-operator
 spec:

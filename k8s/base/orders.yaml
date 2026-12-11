@@ -27,7 +27,7 @@ spec:
         fsGroup: 10001
       containers:
         - name: orders-service
-          image: sentinel-mesh/orders:latest
+          image: coreops/orders:latest
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 8001

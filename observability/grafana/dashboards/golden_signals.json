@@ -92,12 +92,12 @@
       "options": { "legend": { "displayMode": "list", "placement": "bottom" } },
       "targets": [
         {
-          "expr": "(sum(rate(http_requests_total{status_code=~\"5..\"}[1m])) or vector(0)) / clamp_min(sum(rate(http_requests_total[1m])), 0.001)",
+          "expr": "(sum(rate(http_requests_total{status_code=~\"5..\", endpoint=~\"/api/.*\"}[1m])) or vector(0)) / clamp_min(sum(rate(http_requests_total{endpoint=~\"/api/.*\"}[1m])), 0.001)",
           "legendFormat": "5xx Server Error Ratio (SLO Burn)",
           "refId": "A"
         },
         {
-          "expr": "(sum(rate(http_requests_total{status_code=~\"4..\"}[1m])) or vector(0)) / clamp_min(sum(rate(http_requests_total[1m])), 0.001)",
+          "expr": "(sum(rate(http_requests_total{status_code=~\"4..\", endpoint=~\"/api/.*\"}[1m])) or vector(0)) / clamp_min(sum(rate(http_requests_total{endpoint=~\"/api/.*\"}[1m])), 0.001)",
           "legendFormat": "4xx Client Error Ratio",
           "refId": "B"
         }
@@ -129,7 +129,7 @@
           "refId": "B"
         }
       ],
-      "title": "4. DevSecOps Autonomous Incident Containment & MTTR",
+      "title": "4. Remediation count and active quarantines",
       "type": "timeseries"
     }
   ],

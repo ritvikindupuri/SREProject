@@ -62,9 +62,20 @@ class ChaosConfig(BaseModel):
     error_rate: float
     added_latency_ms: int
 
+class DegradationUpdate(BaseModel):
+    failed_service: str
+    enabled: bool
+
+degraded_dependencies = set()
+
 @app.get("/healthz")
 def health_check():
-    return {"status": "healthy", "service": "inventory-service", "timestamp": datetime.utcnow().isoformat()}
+    return {
+        "status": "degraded" if degraded_dependencies else "healthy",
+        "service": "inventory-service",
+        "degraded_dependencies": sorted(degraded_dependencies),
+        "timestamp": datetime.utcnow().isoformat(),
+    }
 
 @app.get("/metrics")
 def metrics():
@@ -72,12 +83,29 @@ def metrics():
         INVENTORY_STOCK_LEVEL.labels(item_id=item_id).set(data["stock"])
     return Response(content=generate_latest(), media_type=CONTENT_TYPE_LATEST)
 
+@app.get("/api/chaos")
+def get_chaos():
+    return chaos_state
+
 @app.post("/api/chaos/configure")
 def configure_chaos(config: ChaosConfig):
     chaos_state["error_rate"] = max(0.0, min(1.0, config.error_rate))
     chaos_state["added_latency_ms"] = max(0, config.added_latency_ms)
     logger.info(f"Inventory Chaos updated: error_rate={chaos_state['error_rate']}, latency={chaos_state['added_latency_ms']}ms")
     return {"status": "chaos_configured", "config": chaos_state}
+
+@app.get("/api/control/degradation")
+def get_degradation():
+    return {"degraded_dependencies": sorted(degraded_dependencies)}
+
+@app.post("/api/control/degradation")
+def set_degradation(update: DegradationUpdate):
+    if update.enabled:
+        degraded_dependencies.add(update.failed_service)
+    else:
+        degraded_dependencies.discard(update.failed_service)
+    logger.info("Degradation dependencies=%s", sorted(degraded_dependencies))
+    return {"degraded_dependencies": sorted(degraded_dependencies)}
 
 @app.get("/api/inventory/items")
 def list_inventory():

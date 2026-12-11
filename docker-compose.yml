@@ -72,6 +72,7 @@ services:
       - ORDERS_URL=http://orders-service:8001
       - PAYMENT_URL=http://payment-service:8002
       - INVENTORY_URL=http://inventory-service:8003
+      - GATEWAY_URL=http://api-gateway:8000
     networks:
       - coreops-net
 

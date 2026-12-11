@@ -22,12 +22,12 @@ ACTIVE_TRANSACTIONS = Gauge("payment_active_transactions", "Currently in-flight 
 
 app = FastAPI(title="CoreOps Payment Service", version="1.0.0")
 
-# In-memory transaction journal / idempotency store (fallback or redis-backed)
+# In-memory transaction journal. Idempotency keys live in this process only.
 transactions_store = {}
 
 # Chaos / Failure Mode State (For SRE SLO testing)
 chaos_state = {
-    "failure_rate": 0.0,     # Percentage of payments that fail with 402/500
+    "failure_rate": 0.0,     # Fraction of payments that fail with HTTP 503
     "added_latency_ms": 0,   # Latency spike
 }
 
@@ -58,13 +58,30 @@ class ChaosConfig(BaseModel):
     failure_rate: float
     added_latency_ms: int
 
+class DegradationUpdate(BaseModel):
+    failed_service: str
+    enabled: bool
+
+# Peer services the operator has marked unhealthy. Payment does not call them;
+# the flag is exposed so the notification is observable.
+degraded_dependencies = set()
+
 @app.get("/healthz")
 def health_check():
-    return {"status": "healthy", "service": "payment-service", "timestamp": datetime.utcnow().isoformat()}
+    return {
+        "status": "degraded" if degraded_dependencies else "healthy",
+        "service": "payment-service",
+        "degraded_dependencies": sorted(degraded_dependencies),
+        "timestamp": datetime.utcnow().isoformat(),
+    }
 
 @app.get("/metrics")
 def metrics():
     return Response(content=generate_latest(), media_type=CONTENT_TYPE_LATEST)
+
+@app.get("/api/chaos")
+def get_chaos():
+    return chaos_state
 
 @app.post("/api/chaos/configure")
 def configure_chaos(config: ChaosConfig):
@@ -72,6 +89,19 @@ def configure_chaos(config: ChaosConfig):
     chaos_state["added_latency_ms"] = max(0, config.added_latency_ms)
     logger.info(f"Payment Chaos updated: failure_rate={chaos_state['failure_rate']}, latency={chaos_state['added_latency_ms']}ms")
     return {"status": "chaos_configured", "config": chaos_state}
+
+@app.get("/api/control/degradation")
+def get_degradation():
+    return {"degraded_dependencies": sorted(degraded_dependencies)}
+
+@app.post("/api/control/degradation")
+def set_degradation(update: DegradationUpdate):
+    if update.enabled:
+        degraded_dependencies.add(update.failed_service)
+    else:
+        degraded_dependencies.discard(update.failed_service)
+    logger.info("Degradation dependencies=%s", sorted(degraded_dependencies))
+    return {"degraded_dependencies": sorted(degraded_dependencies)}
 
 @app.post("/api/payments/process")
 async def process_payment(payment: PaymentRequest):
@@ -89,8 +119,8 @@ async def process_payment(payment: PaymentRequest):
         # Check for simulated chaos failure
         if chaos_state["failure_rate"] > 0 and random.random() < chaos_state["failure_rate"]:
             PAYMENT_PROCESSED_TOTAL.labels(status="declined_chaos", payment_method=payment.payment_method).inc()
-            logger.error(f"Payment declined due to simulated gateway degradation for order {payment.order_id}")
-            raise HTTPException(status_code=402, detail="Payment declined: Gateway timeout or upstream rejection")
+            logger.error(f"Payment failed due to simulated gateway outage for order {payment.order_id}")
+            raise HTTPException(status_code=503, detail="Payment gateway unavailable")
 
         if payment.amount <= 0:
             PAYMENT_PROCESSED_TOTAL.labels(status="invalid_amount", payment_method=payment.payment_method).inc()

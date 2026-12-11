@@ -15,23 +15,30 @@ scrape_configs:
     static_configs:
       - targets: ['api-gateway:8000']
     metrics_path: '/metrics'
+    metric_relabel_configs: &copy_job_to_service
+      - source_labels: [job]
+        target_label: service
 
   - job_name: 'orders-service'
     static_configs:
       - targets: ['orders-service:8001']
     metrics_path: '/metrics'
+    metric_relabel_configs: *copy_job_to_service
 
   - job_name: 'payment-service'
     static_configs:
       - targets: ['payment-service:8002']
     metrics_path: '/metrics'
+    metric_relabel_configs: *copy_job_to_service
 
   - job_name: 'inventory-service'
     static_configs:
       - targets: ['inventory-service:8003']
     metrics_path: '/metrics'
+    metric_relabel_configs: *copy_job_to_service
 
   - job_name: 'coreops-operator'
     static_configs:
       - targets: ['coreops-operator:8088']
     metrics_path: '/metrics'
+    metric_relabel_configs: *copy_job_to_service

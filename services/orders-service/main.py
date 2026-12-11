@@ -4,6 +4,7 @@ import random
 import logging
 from typing import List, Optional
 from fastapi import FastAPI, HTTPException, Request, Response, status
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 import httpx
 from prometheus_client import Counter, Histogram, Gauge, generate_latest, CONTENT_TYPE_LATEST
@@ -68,8 +69,13 @@ async def prometheus_middleware(request: Request, call_next):
 
     response = await call_next(request)
     duration = time.time() - start_time
-    
-    REQUEST_COUNT.labels(method=request.method, endpoint=endpoint, status_code=response.status_code).inc()
+
+    # Fail-fast sheds are a consequence of an already-firing dependency alert.
+    # Keep them out of the 5xx availability ratio so they do not page orders-service too.
+    status_label = str(response.status_code)
+    if response.headers.get("x-coreops-degraded") == "fail-fast":
+        status_label = "degraded"
+    REQUEST_COUNT.labels(method=request.method, endpoint=endpoint, status_code=status_label).inc()
     REQUEST_LATENCY.labels(endpoint=endpoint).observe(duration)
     return response
 
@@ -83,15 +89,30 @@ class ChaosConfig(BaseModel):
     error_rate: float
     added_latency_ms: int
 
+class DegradationUpdate(BaseModel):
+    failed_service: str
+    enabled: bool
+
+degraded_dependencies = set()
+
 @app.get("/healthz")
 def health_check():
-    return {"status": "healthy", "service": "orders-service", "timestamp": datetime.utcnow().isoformat()}
+    return {
+        "status": "degraded" if degraded_dependencies else "healthy",
+        "service": "orders-service",
+        "degraded_dependencies": sorted(degraded_dependencies),
+        "timestamp": datetime.utcnow().isoformat(),
+    }
 
 @app.get("/metrics")
 def metrics():
     CHAOS_ERROR_INJECTION.set(1 if chaos_state["error_rate"] > 0 else 0)
     CHAOS_LATENCY_INJECTION.set(chaos_state["added_latency_ms"] / 1000.0)
     return Response(content=generate_latest(), media_type=CONTENT_TYPE_LATEST)
+
+@app.get("/api/chaos")
+def get_chaos():
+    return chaos_state
 
 @app.post("/api/chaos/configure")
 def configure_chaos(config: ChaosConfig):
@@ -100,8 +121,28 @@ def configure_chaos(config: ChaosConfig):
     logger.info(f"Chaos state updated: error_rate={chaos_state['error_rate']}, latency={chaos_state['added_latency_ms']}ms")
     return {"status": "chaos_configured", "config": chaos_state}
 
+@app.get("/api/control/degradation")
+def get_degradation():
+    return {"degraded_dependencies": sorted(degraded_dependencies)}
+
+@app.post("/api/control/degradation")
+def set_degradation(update: DegradationUpdate):
+    if update.enabled:
+        degraded_dependencies.add(update.failed_service)
+    else:
+        degraded_dependencies.discard(update.failed_service)
+    logger.info("Degradation dependencies=%s", sorted(degraded_dependencies))
+    return {"degraded_dependencies": sorted(degraded_dependencies)}
+
 @app.post("/api/orders", status_code=status.HTTP_201_CREATED)
 async def create_order(order_req: CreateOrderRequest):
+    if "inventory-service" in degraded_dependencies:
+        return JSONResponse(
+            status_code=503,
+            content={"detail": "inventory-service degraded; failing fast"},
+            headers={"x-coreops-degraded": "fail-fast"},
+        )
+
     total = round(order_req.quantity * order_req.unit_price, 2)
     db = SessionLocal()
     try:
@@ -150,6 +191,31 @@ async def create_order(order_req: CreateOrderRequest):
             ORDER_COUNT.labels(status="dependency_error").inc()
             logger.error(f"Failed to connect to Inventory Service: {exc}")
             raise HTTPException(status_code=503, detail="Inventory Service unavailable")
+
+        if "payment-service" in degraded_dependencies:
+            db = SessionLocal()
+            try:
+                ord_obj = db.query(OrderModel).filter(OrderModel.id == order_id).first()
+                if ord_obj:
+                    ord_obj.status = "PAYMENT_DEFERRED"
+                    db.commit()
+                    created_at_str = ord_obj.created_at.isoformat() if ord_obj.created_at else datetime.utcnow().isoformat()
+                else:
+                    created_at_str = datetime.utcnow().isoformat()
+            finally:
+                db.close()
+            ORDER_COUNT.labels(status="payment_deferred").inc()
+            return JSONResponse(
+                status_code=202,
+                content={
+                    "order_id": order_id,
+                    "status": "PAYMENT_DEFERRED",
+                    "customer_id": order_req.customer_id,
+                    "total_amount": total,
+                    "created_at": created_at_str,
+                    "detail": "payment-service degraded; payment deferred",
+                },
+            )
 
         # 2. Process Payment with Payment Service
         try:

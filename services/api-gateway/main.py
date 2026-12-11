@@ -1,7 +1,9 @@
+import json
 import os
 import time
 import logging
 from fastapi import FastAPI, Request, Response, HTTPException, status
+from pydantic import BaseModel
 import httpx
 from prometheus_client import Counter, Histogram, generate_latest, CONTENT_TYPE_LATEST
 from datetime import datetime
@@ -17,6 +19,14 @@ REQUEST_COUNT = Counter("gateway_requests_total", "Total requests received at AP
 REQUEST_LATENCY = Histogram("gateway_request_duration_seconds", "End-to-end request duration through gateway", ["path"])
 
 app = FastAPI(title="CoreOps API Gateway", version="1.0.0")
+
+OPEN_CIRCUITS = set()
+BREAKER_SERVICES = {"orders-service", "payment-service", "inventory-service"}
+
+
+class CircuitBreakerUpdate(BaseModel):
+    service: str
+    open: bool
 
 @app.middleware("http")
 async def gateway_metrics_middleware(request: Request, call_next):
@@ -37,18 +47,56 @@ def health_check():
 def metrics():
     return Response(content=generate_latest(), media_type=CONTENT_TYPE_LATEST)
 
+@app.get("/api/control/circuit-breaker")
+def get_circuit_breakers():
+    return {"open_circuits": sorted(OPEN_CIRCUITS)}
+
+@app.post("/api/control/circuit-breaker")
+def set_circuit_breaker(update: CircuitBreakerUpdate):
+    if update.service not in BREAKER_SERVICES:
+        raise HTTPException(status_code=400, detail=f"unknown service {update.service}")
+    if update.open:
+        OPEN_CIRCUITS.add(update.service)
+    else:
+        OPEN_CIRCUITS.discard(update.service)
+    logger.info("Circuit breakers open=%s", sorted(OPEN_CIRCUITS))
+    return {
+        "service": update.service,
+        "open": update.service in OPEN_CIRCUITS,
+        "open_circuits": sorted(OPEN_CIRCUITS),
+    }
+
+def _open_circuit_response(service: str):
+    if service not in OPEN_CIRCUITS:
+        return None
+    return Response(
+        content=json.dumps({"error": "circuit_open", "service": service}),
+        status_code=503,
+        media_type="application/json",
+        headers={"x-coreops-circuit": "open"},
+    )
+
 @app.api_route("/api/orders{path:path}", methods=["GET", "POST", "PUT", "DELETE"])
 async def proxy_orders(request: Request, path: str):
+    blocked = _open_circuit_response("orders-service")
+    if blocked is not None:
+        return blocked
     target_url = f"{ORDERS_SERVICE_URL}/api/orders{path}"
     return await _forward_request(request, target_url)
 
 @app.api_route("/api/inventory{path:path}", methods=["GET", "POST", "PUT", "DELETE"])
 async def proxy_inventory(request: Request, path: str):
+    blocked = _open_circuit_response("inventory-service")
+    if blocked is not None:
+        return blocked
     target_url = f"{INVENTORY_SERVICE_URL}/api/inventory{path}"
     return await _forward_request(request, target_url)
 
 @app.api_route("/api/payments{path:path}", methods=["GET", "POST"])
 async def proxy_payments(request: Request, path: str):
+    blocked = _open_circuit_response("payment-service")
+    if blocked is not None:
+        return blocked
     target_url = f"{PAYMENT_SERVICE_URL}/api/payments{path}"
     return await _forward_request(request, target_url)
 

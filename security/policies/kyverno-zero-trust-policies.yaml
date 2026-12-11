@@ -6,7 +6,7 @@ metadata:
     policies.kyverno.io/title: "Enforce Pod Security Standards (Zero-Trust)"
     policies.kyverno.io/category: "Pod Security Standards (Restricted)"
     policies.kyverno.io/severity: "High"
-    policies.kyverno.io/description: "Requires containers to run as non-root, drop all capabilities, and use read-only root filesystems."
+    policies.kyverno.io/description: "Requires containers to run as non-root and drop all Linux capabilities."
 spec:
   validationFailureAction: Enforce
   background: true
