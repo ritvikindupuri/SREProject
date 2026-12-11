@@ -1,3 +1,6 @@
+# Selects only pods that the operator has labeled coreops.io/quarantine=true
+# and denies all of their ingress and egress. Pods without that label are not
+# selected, so this policy does not affect the rest of the namespace.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -10,20 +13,7 @@ spec:
         operator: In
         values: ["true"]
   policyTypes:
-  - Ingress
-  - Egress
-  # Ingress is completely empty -> Deny ALL incoming connections
+    - Ingress
+    - Egress
   ingress: []
-  # Egress is completely empty -> Deny ALL outgoing connections (blocks Reverse Shells & C2)
   egress: []
----
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
-  name: default-deny-all
-  namespace: default
-spec:
-  podSelector: {}
-  policyTypes:
-  - Ingress
-  - Egress

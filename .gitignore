@@ -32,6 +32,10 @@ ENV/
 *.db
 *.sqlite3
 
+# Operator forensic records and test caches
+forensic_audit_logs/
+.pytest_cache/
+
 # IDEs
 .vscode/
 .idea/

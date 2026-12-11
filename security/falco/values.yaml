@@ -1,0 +1,57 @@
+# Helm values for the Falco chart (tested against chart 9.2.2 / Falco 0.45).
+# Install into the falco namespace. The operator Service must be reachable at
+# the webhook host below (workloads in this repo use the default namespace).
+#
+#   helm repo add falcosecurity https://falcosecurity.github.io/charts
+#   helm repo update
+#   helm upgrade --install falco falcosecurity/falco \
+#     --version 9.2.2 \
+#     --namespace falco --create-namespace \
+#     -f security/falco/values.yaml
+#
+# Falco sends JSON to Falcosidekick. Falcosidekick POSTs each event to the
+# operator at /api/v1/security-events. minimumpriority=critical keeps the
+# default Falco notice rules from quarantining pods; the custom rules below
+# are priority CRITICAL.
+#
+# The rule text is the same as security/falco/falco_rules.local.yaml.
+# collectors.kubernetes is enabled so events include k8s.pod.name and k8s.ns.name.
+
+driver:
+  kind: modern_ebpf
+
+collectors:
+  kubernetes:
+    enabled: true
+
+falcosidekick:
+  enabled: true
+  config:
+    webhook:
+      address: "http://coreops-operator.default.svc.cluster.local:8088/api/v1/security-events"
+      method: "POST"
+      checkcert: false
+      minimumpriority: "critical"
+
+customRules:
+  falco_rules.local.yaml: |-
+    - rule: Unauthorized Shell Spawned in Production Container
+      desc: Detect interactive shell spawned inside a production application container (MITRE T1059.004)
+      condition: container and proc.name in (bash, sh, zsh, ksh, csh) and not proc.pname in (docker, containerd, kubelet)
+      output: "CRITICAL Unauthorized shell spawned in container (user=%user.name container_id=%container.id container_name=%container.name cmd=%proc.cmdline parent=%proc.pname)"
+      priority: CRITICAL
+      tags: [container, mitre_execution, t1059, zero_trust]
+
+    - rule: Sensitive Credential Access Untrusted
+      desc: Detect read attempts on Kubernetes service account token or secret mounts (MITRE T1552.007)
+      condition: container and fd.name startswith "/var/run/secrets/kubernetes.io/serviceaccount" and evt.type in (open, openat)
+      output: "CRITICAL Attempt to read Kubernetes ServiceAccount Token (user=%user.name file=%fd.name container=%container.name proc=%proc.cmdline)"
+      priority: CRITICAL
+      tags: [credential_access, mitre_credential_access, t1552, kubernetes]
+
+    - rule: Read System Sensitive Files in Container
+      desc: Detect attempts to read /etc/shadow, /etc/gshadow or SSH private keys inside container
+      condition: container and (fd.name in (/etc/shadow, /etc/gshadow) or fd.name startswith "/root/.ssh") and evt.type in (open, openat)
+      output: "CRITICAL Unauthorized read of system credential files (user=%user.name file=%fd.name container=%container.name proc=%proc.cmdline)"
+      priority: CRITICAL
+      tags: [security, container, shadow]
